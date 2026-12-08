@@ -1,6 +1,6 @@
 # Kobo Morning Digest
 
-Kobo Morning Digest is a Windows command-line tool that finds recent articles via Google News RSS and saves up to 6 per day to Instapaper. It covers world news, technology, science, and other topics (which are configurable), prefers selected publishers, and uses a local SQLite history to avoid sending the same URL twice. This is primarily meant to be a wrapper to help automatically load articles every morning to a Kobo E-reader.
+Kobo Morning Digest is a Windows command-line tool that finds recent articles via Google News RSS and saves up to 5 per day to Instapaper. It covers world news, technology, science, and other topics (which are configurable), prefers selected publishers, and uses a local SQLite history to avoid sending the same URL twice. This is primarily meant to be a wrapper to help automatically load articles every morning to a Kobo E-reader.
 
 ## Run
 
