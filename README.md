@@ -4,17 +4,17 @@ Kobo Morning Digest is a Windows command-line tool that finds recent articles vi
 
 ## Run
 
-Use Python 3.10 or later on Windows with internet access. To save articles, install `keyring` and enter your Instapaper personal access token when prompted. The tool stores it in Windows Credential Manager.
+Use Python 3.11 or later on Windows with internet access. Install `googlenewsdecoder` to resolve publisher links and `keyring` to store your Instapaper personal access token in Windows Credential Manager.
 
 ```powershell
-python -m pip install keyring
+python -m pip install keyring "googlenewsdecoder>=0.2.2"
 python kobo_digest.py setup
 python kobo_digest.py run
 ```
 
-To run automatically, use `python kobo_digest.py install` to register the `Kobo Morning Digest` task for your Windows account. Keep the script and Python installation at their current paths. The task checks at sign-in and every five minutes while you're signed in. A new digest day starts at 5:15 a.m. local time.
+Use `python kobo_digest.py install` to register or update the `Kobo Morning Digest` task for your Windows account. Keep the script and Python installation at their current paths. While you're signed in, the task runs at midnight local time and checks for unfinished picks when Windows resumes from sleep. It also checks at sign-in.
 
-Edit `TOPICS`, `PREFERRED`, `MORNING`, and `LIMIT` near the top of `kobo_digest.py` to customize the digest. The history database and run log live in `%LOCALAPPDATA%\KoboMorningDigest`.
+Edit `TOPICS`, `PREFERRED`, and `LIMIT` near the top of `kobo_digest.py` to customize the digest. The history database and run log live in `%LOCALAPPDATA%\KoboMorningDigest`.
 
 ## Test
 
@@ -23,4 +23,14 @@ python kobo_digest.py --help
 python kobo_digest.py preview
 ```
 
-There is no automated test suite. Use `preview` as a smoke test. It queries live Google News feeds and prints the articles it would save without sending anything to Instapaper. It needs internet access but works without a token or `keyring`. Preview uses your local history, so it can print nothing if the current digest is already full.
+The `preview` command queries live Google News and uses your local history, so it may print nothing if today's digest is full.
+
+Run the offline topic rotation tests with `python -m unittest -v test_kobo_digest`. To print real picks for the sample dates and topics, enable the live test in PowerShell:
+
+```powershell
+$env:KOBO_LIVE_TESTS = '1'
+python -m unittest -v test_kobo_digest
+Remove-Item Env:KOBO_LIVE_TESTS
+```
+
+Edit `SCENARIOS` in `test_kobo_digest.py` to try other topics and dates. The date controls topic rotation. Live results come from the current Google News feeds. Each scenario uses temporary history and sends nothing to Instapaper.

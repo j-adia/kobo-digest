@@ -12,8 +12,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from logging.handlers import RotatingFileHandler
@@ -21,11 +21,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
-# Reading preferences. MORNING uses the computer's local time.
-TOPICS = ["World", "Technology", "Science"]
-PREFERRED = ["reuters.com", "theverge.com", "scientificamerican.com", "zeteo.com", "wsj.com", "substack.com/@dwarkesh"]
-MORNING = time(5, 15)
-LIMIT = 3
+# Reading preferences.
+TOPICS = ["World", "Technology", "Science", "Geopolitics", "AI", "Indie Music"]
+PREFERRED = ["www.reuters.com", "www.scientificamerican.com", "www.zeteo.com", "www.wsj.com", "www.substack.com/@dwarkesh"]
+LIMIT = 5
 
 MAX_ARTICLE_AGE = timedelta(days=3)
 
@@ -46,7 +45,7 @@ class Article:
 
 
 def publisher_url(link: str) -> tuple[str, str]:
-    """Return a search link without its fragment and a hostname without a leading www.
+    """Return a search link without its fragment and its hostname.
 
     Unwrap google.com links that carry a target in the url parameter.
     Raise ValueError if the resulting link fails the URL checks.
@@ -58,14 +57,14 @@ def publisher_url(link: str) -> tuple[str, str]:
         parts = urlsplit(target)
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username:
         raise ValueError("Missing or invalid publisher URL")
-    return parts._replace(fragment="").geturl(), parts.hostname.removeprefix("www.")
+    return parts._replace(fragment="").geturl(), parts.hostname
 
 
-def parse_item(item: ET.Element, topic: str, site: str, rank: int, now: datetime) -> Article | None:
+def parse_item(item: ET.Element, topic: str, rank: int, now: datetime) -> Article | None:
     """Turn one RSS item into an Article for the digest.
 
     Return None if the item cannot be parsed, falls outside the allowed
-    publication window, or does not match the requested publisher.
+    publication window.
     """
     try:
         published = parsedate_to_datetime(item.findtext("pubDate", ""))
@@ -81,49 +80,67 @@ def parse_item(item: ET.Element, topic: str, site: str, rank: int, now: datetime
 
     source = next((domain for domain in PREFERRED
                    if host == domain or host.endswith("." + domain)), host)
-    if not timedelta() <= age <= MAX_ARTICLE_AGE or (site and source != site):
+    if not timedelta() <= age <= MAX_ARTICLE_AGE:
         return None
     return Article(topic, source, rank, age, url, item.findtext("title") or url)
 
 
-def fetch(job: tuple[str, str]) -> list[Article]:
-    """Search Google News RSS for one topic and an optional publisher.
+def fetch(topic: str) -> list[Article]:
+    """Search Google News RSS for one topic across all publishers.
 
     Return eligible articles in feed order, or an empty list if the feed
     fails to load or contains no eligible items.
     """
-    topic, site = job
-    search = f"{topic} site:{site}" if site else topic
-    query = urlencode({"q": search, "hl": "en-US", "gl": "US", "ceid": "US:en"})
+    query = urlencode({"q": topic, "hl": "en-US", "gl": "US", "ceid": "US:en"})
     try:
         with urlopen("https://news.google.com/rss/search?" + query, timeout=12) as response:
             channel = ET.parse(response).find("channel")
         if channel is None:
             raise ValueError("Expected an RSS channel")
     except (OSError, HTTPException, ET.ParseError, ValueError) as exc:
-        logging.warning("Search for %s (%s) failed: %s", topic, site or "all publishers", exc)
+        logging.warning("Search for %s failed: %s", topic, exc)
         return []
 
     now = datetime.now(timezone.utc)
     articles = []
     for rank, item in enumerate(channel.findall("item")):
-        article = parse_item(item, topic, site, rank, now)
+        article = parse_item(item, topic, rank, now)
         if article is not None:
             articles.append(article)
     return articles
 
 
 def discover_articles(topics: list[str]) -> list[Article]:
-    """Run broad and preferred-publisher searches for each topic in parallel.
+    """Run one broad search per topic in parallel.
 
     Return the combined list of articles, or raise RuntimeError if it is empty.
     """
-    searches = [(topic, site) for topic in topics for site in ["", *PREFERRED]]
+    articles = []
     with ThreadPoolExecutor(max_workers=6) as pool:
-        articles = [article for batch in pool.map(fetch, searches) for article in batch]
+        for search_results in pool.map(fetch, topics):
+            articles.extend(search_results)
     if not articles:
         raise RuntimeError("No fresh search results. The scheduler will try again.")
     return articles
+
+
+def resolve_article_url(url: str) -> str:
+    """Resolve a Google News RSS link to the original publisher URL."""
+    if urlsplit(url).hostname != "news.google.com":
+        return url
+
+    try:
+        from googlenewsdecoder import gnewsdecoder
+    except ImportError as exc:
+        raise RuntimeError('Install the Google News decoder with python -m pip install "googlenewsdecoder>=0.2.2"') from exc
+
+    result = gnewsdecoder(url, timeout=10.0)
+    if not result["success"]:
+        raise ValueError(result["message"])
+    resolved, host = publisher_url(result["decoded_url"])
+    if host == "news.google.com":
+        raise ValueError("Google News did not return a publisher URL")
+    return resolved
 
 
 def vault():
@@ -151,19 +168,10 @@ def save(url: str, token: str) -> None:
         json.load(response)
 
 
-def digest_day(now: datetime) -> date:
-    """Return the date of the most recent local digest cutoff.
-
-    Before MORNING, use yesterday's date so overnight runs count toward
-    the previous digest.
-    """
-    return now.date() if now.time() >= MORNING else now.date() - timedelta(days=1)
-
-
 def todays_picks(db: sqlite3.Connection, day: date) -> list[tuple[str, str]]:
-    """Return the (topic, source) pairs recorded for the requested digest date."""
+    """Return up to LIMIT (topic, source) pairs for the requested digest date."""
     return db.execute(
-        "SELECT topic, source FROM sent WHERE day = ?", (day.isoformat(),)
+        "SELECT topic, source FROM sent WHERE day = ? LIMIT ?", (day.isoformat(), LIMIT)
     ).fetchall()
 
 
@@ -172,7 +180,7 @@ def choose_article(eligible: list[Article], picks: list[tuple[str, str]],
     """Return the next article to add from the eligible results.
 
     Favor topics with fewer picks so far, rotate topic order by date,
-    and use publisher preference, source variety, feed rank, and age as tie-breakers.
+    and rank each topic's results with a one-position boost for preferred publishers.
     """
     topic_counts = Counter(topic for topic, _ in picks)
     source_counts = Counter(source for _, source in picks)
@@ -181,12 +189,13 @@ def choose_article(eligible: list[Article], picks: list[tuple[str, str]],
 
     def priority(article: Article) -> tuple:
         """Return the sort key for this candidate, with lower values preferred."""
+        preferred = article.source in PREFERRED
         return (
             topic_counts[article.topic],
             rotation[article.topic],
-            article.source not in PREFERRED,
+            article.search_rank - int(preferred),
+            not preferred,
             source_counts[article.source],
-            article.search_rank,
             article.age,
         )
 
@@ -194,7 +203,8 @@ def choose_article(eligible: list[Article], picks: list[tuple[str, str]],
 
 
 def unsent_articles(db: sqlite3.Connection, articles: list[Article]) -> list[Article]:
-    """Return candidates whose URLs are absent from the delivery history."""
+    """Return candidates whose URLs are absent from the article history."""
+    """Used to track article history and avoid duplicate URLS"""
     # Use the primary-key index so lookup cost depends on the batch, not the entire history.
     def already_sent(url: str) -> bool:
         """Return whether this exact URL is recorded in the database."""
@@ -206,12 +216,13 @@ def unsent_articles(db: sqlite3.Connection, articles: list[Article]) -> list[Art
 
 def fill_digest(db: sqlite3.Connection, day: date, topics: list[str],
                 articles: list[Article], token: str | None) -> None:
-    """Fill the remaining digest slots and log each pick, returning None.
+    """Add articles up to LIMIT and log each pick, returning None.
 
-    With a token, save each pick to Instapaper and commit its history row.
+    With a token, save each pick to Instapaper and add a row to the history log of the database.
     In preview mode, log the simulated picks and roll back their history rows.
     """
     preview = token is None
+    remaining = articles
     if preview:
         db.execute("BEGIN")
     try:
@@ -222,10 +233,21 @@ def fill_digest(db: sqlite3.Connection, day: date, topics: list[str],
             picks = todays_picks(db, day)
             if len(picks) >= LIMIT:
                 break
-            eligible = unsent_articles(db, articles)
-            if not eligible:
+            eligible = unsent_articles(db, remaining)
+            while eligible:
+                candidate = choose_article(eligible, picks, topics, day)
+                eligible = [article for article in eligible if article.url != candidate.url]
+                try:
+                    article = replace(candidate, url=resolve_article_url(candidate.url))
+                except ValueError as exc:
+                    logging.warning("Could not resolve %s: %s", candidate.title, exc)
+                    continue
+                if unsent_articles(db, [article]):
+                    break
+            else:
+                logging.info("No unsent articles with publisher URLs found for %s.", day)
                 break
-            article = choose_article(eligible, picks, topics, day)
+            remaining = eligible
             if token is not None:
                 save(article.url, token)
             db.execute(
@@ -248,11 +270,12 @@ def digest(preview: bool = False, now: datetime | None = None) -> None:
     topics = list(dict.fromkeys(topic.strip() for topic in TOPICS if topic.strip()))
     if not topics or not 1 <= LIMIT <= 10:
         raise ValueError("Choose at least one topic and a limit from 1 to 10.")
-    day = digest_day(now or datetime.now())
+    day = (now or datetime.now()).date()
     DATA.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(DATA / "history.sqlite", isolation_level=None, timeout=2)) as db:
         db.execute("CREATE TABLE IF NOT EXISTS sent (url TEXT PRIMARY KEY, day TEXT, topic TEXT, source TEXT)")
         if len(todays_picks(db, day)) >= LIMIT:
+            logging.info("Digest for %s is already full (daily limit: %d).", day, LIMIT)
             return
         articles = discover_articles(topics)
         token = None
@@ -266,7 +289,7 @@ def digest(preview: bool = False, now: datetime | None = None) -> None:
 def install() -> None:
     """Register or update the current user's Windows task for running the digest.
 
-    The task runs at logon and repeats every five minutes. Return None
+    The task runs at midnight, on wake, and at logon. Return None
     after registration succeeds.
     """
     # Use environment variables so paths containing spaces or quotes are data.
@@ -276,11 +299,23 @@ def install() -> None:
 $ErrorActionPreference = 'Stop'
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $action = New-ScheduledTaskAction -Execute $env:DIGEST_PYTHON -Argument ('"' + $env:DIGEST_SCRIPT + '" run')
-$repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$midnight = New-ScheduledTaskTrigger -Daily -At (Get-Date).Date
 $login = New-ScheduledTaskTrigger -AtLogOn -User $user
+# Windows logs this event when the computer resumes from sleep.
+$eventClass = Get-CimClass -Namespace Root/Microsoft/Windows/TaskScheduler -ClassName MSFT_TaskEventTrigger
+$wake = New-CimInstance -CimClass $eventClass -ClientOnly -Property @{
+    Enabled = $true
+    Subscription = @'
+<QueryList>
+  <Query Id="0" Path="System">
+    <Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]</Select>
+  </Query>
+</QueryList>
+'@
+}
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName $env:DIGEST_TASK -Action $action -Trigger $repeat,$login -Principal $principal -Settings $settings -Force | Out-Null
+Register-ScheduledTask -TaskName $env:DIGEST_TASK -Action $action -Trigger $midnight,$wake,$login -Principal $principal -Settings $settings -Force | Out-Null
 """
     subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                    check=True, env=env)
