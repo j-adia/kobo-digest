@@ -17,7 +17,6 @@ SCENARIOS = (
     ("2026-12-02", ["World", "Technology", "Science"], ["Science", "World", "Technology"]),
     ("2026-12-03", ["Indie Music", "AI", "Geopolitics"], ["Indie Music", "AI", "Geopolitics"]),
     ("2026-12-04", ["Indie Music", "AI", "Geopolitics"], ["AI", "Geopolitics", "Indie Music"]),
-    ("2026-12-29", [])
 )
 
 
@@ -51,6 +50,20 @@ class DigestTest(unittest.TestCase):
                 with patch.object(kobo_digest, "discover_articles", return_value=articles):
                     picks = self.preview(day, topics)
                 self.assertEqual([topic for topic, _, _, _ in picks], expected)
+
+    def test_digest_rejects_empty_topics(self):
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(kobo_digest, "DATA", Path(directory)),
+            patch.object(kobo_digest, "TOPICS", []),
+            patch.object(kobo_digest, "LIMIT", 1),
+            patch.object(kobo_digest, "discover_articles") as discover,
+            patch.object(kobo_digest, "save") as save,
+        ):
+            with self.assertRaisesRegex(ValueError, "Choose at least one topic"):
+                kobo_digest.digest(preview=True)
+            discover.assert_not_called()
+            save.assert_not_called()
 
     def test_delivery_saves_publisher_url(self):
         topic = "Science"
