@@ -22,12 +22,26 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 # Reading preferences.
-TOPICS = ["World", "Technology", "Science", "Geopolitics", "AI", "Indie Music"]
-PREFERRED = ["www.reuters.com", "www.scientificamerican.com", "www.zeteo.com", "www.wsj.com", "www.substack.com/@dwarkesh"]
-LIMIT = 5
+TOPICS = [
+    "technology", 
+    "anthropic",
+    "geopolitics", 
+    "artificial intelligence",
+    "music",
+    "politics",
+    "cybersecurity",
+    "ai safety",
+    "robotics",
+    "software engineering",
+    "military technology"
+]
+PREFERRED = ["www.reuters.com", "www.scientificamerican.com", "zeteo.com", "news.ycombinator.com", "www.wsj.com", "www.dwarkesh.com/s/blog"]
+# Max number of articles to pull
+LIMIT = 15
 
 MAX_ARTICLE_AGE = timedelta(days=3)
 
+# App data
 DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "KoboMorningDigest"
 TASK = "Kobo Morning Digest"
 VAULT_SERVICE = "KoboMorningDigest"

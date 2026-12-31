@@ -17,6 +17,7 @@ SCENARIOS = (
     ("2026-12-02", ["World", "Technology", "Science"], ["Science", "World", "Technology"]),
     ("2026-12-03", ["Indie Music", "AI", "Geopolitics"], ["Indie Music", "AI", "Geopolitics"]),
     ("2026-12-04", ["Indie Music", "AI", "Geopolitics"], ["AI", "Geopolitics", "Indie Music"]),
+    ("2026-12-29", [])
 )
 
 
