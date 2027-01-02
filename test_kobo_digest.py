@@ -22,6 +22,30 @@ SCENARIOS = (
 
 
 class DigestTest(unittest.TestCase):
+    def test_daily_limit_above_ten(self):
+        now = datetime(2027, 1, 2)
+        topic = "Science"
+        articles = [
+            kobo_digest.Article(topic, "example.com", i, timedelta(hours=1),
+                                f"https://example.com/{i}", "Story")
+            for i in range(16)
+        ]
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(kobo_digest, "DATA", Path(directory)),
+            patch.object(kobo_digest, "TOPICS", [topic]),
+            patch.object(kobo_digest, "LIMIT", 15),
+            patch.object(kobo_digest, "discover_articles", return_value=articles) as discover,
+            patch.object(kobo_digest, "vault") as vault,
+            patch.object(kobo_digest, "save") as save,
+        ):
+            vault.return_value.get_password.return_value = "test-token"
+            kobo_digest.digest(now=now)
+            self.assertEqual(save.call_count, 15)
+            kobo_digest.digest(now=now)
+            self.assertEqual(save.call_count, 15)
+            discover.assert_called_once_with([topic])
+
     def preview(self, day, topics):
         with TemporaryDirectory() as directory:
             data = Path(directory)

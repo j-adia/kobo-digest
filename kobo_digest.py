@@ -282,8 +282,8 @@ def digest(preview: bool = False, now: datetime | None = None) -> None:
     Otherwise discover articles and fill the open slots.
     """
     topics = list(dict.fromkeys(topic.strip() for topic in TOPICS if topic.strip()))
-    if not topics or not 1 <= LIMIT <= 10:
-        raise ValueError("Choose at least one topic and a limit from 1 to 10.")
+    if not topics:
+        raise ValueError("Choose at least one topic.")
     day = (now or datetime.now()).date()
     DATA.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(DATA / "history.sqlite", isolation_level=None, timeout=2)) as db:
