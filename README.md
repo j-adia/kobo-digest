@@ -14,7 +14,9 @@ python kobo_digest.py run
 
 Use `python kobo_digest.py install` to register or update the `Kobo Morning Digest` task for your Windows account. Keep the script and Python installation at their current paths. While you're signed in, the task runs at midnight local time and checks for unfinished picks when Windows resumes from sleep. It also checks at sign-in.
 
-Edit `TOPICS`, `PREFERRED`, and `LIMIT` near the top of `kobo_digest.py` to customize the digest. The history database and run log live in `%LOCALAPPDATA%\KoboMorningDigest`.
+Edit `TOPICS`, `PREFERRED`, and `LIMIT` near the top of `kobo_digest.py` to customize the digest. Set `LIMIT` to an integer for the maximum number of articles per day across all runs. Values above 10 are supported. Zero or negative values disable delivery.
+
+The history database and run log live in `%LOCALAPPDATA%\KoboMorningDigest`.
 
 ## Test
 
